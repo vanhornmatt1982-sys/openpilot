@@ -11,6 +11,10 @@ from openpilot.selfdrive.ui.bp.onroad.alert_renderer_bp import AlertRendererBP
 from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
 from openpilot.selfdrive.ui.bp.onroad.driver_state_bp import DriverStateRendererBP
 from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
+from openpilot.selfdrive.ui.bp.lib.lightning_energy import LightningEnergy
+from openpilot.selfdrive.ui.bp.lib import lightning_trip
+from openpilot.selfdrive.ui.bp.lib.lightning_replay import replay
+from openpilot.selfdrive.ui.bp.lib.lightning_range import preference as range_preference
 from openpilot.selfdrive.ui.bp.onroad.hybrid_battery_gauge import HybridBatteryGauge
 from openpilot.selfdrive.ui.bp.onroad.hybrid_battery_gauge_arched import HybridBatteryGaugeArched, BATTERY_START_ANGLE
 from openpilot.selfdrive.ui.bp.onroad.power_flow_gauge import PowerFlowGauge
@@ -65,6 +69,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     self._hud_renderer = HudRendererBP()
     self.alert_renderer = AlertRendererBP()
     self.driver_state_renderer = DriverStateRendererBP(DMIconStyle.COMMA_3X)
+    self._lightning_energy = LightningEnergy()
     self._battery_gauge_bp = HybridBatteryGauge()
     self._power_flow_gauge = PowerFlowGauge()
     self._battery_gauge_arched = HybridBatteryGaugeArched()
@@ -76,6 +81,12 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # BluePilot: Add confidence ball on left side (MADS beam + enhanced coloring)
     self._confidence_ball = ConfidenceBallTiciBP()
     self._show_confidence_ball = self._bp_params.get_bool("BPShowConfidenceBall")
+    self._battery_enabled = self._bp_params.get_bool("FordPrefHybridBatteryStatus")
+    self._range_window = range_preference(self._bp_params)
+    self._lightning_details = lightning_trip.detail_preference(self._bp_params)
+    self._replay_enabled = self._read_replay_preference()
+    if self._replay_enabled:
+      replay.prepare()
     self._param_counter = 0
     self._hybrid_gauge_style = GaugeStyle(self._bp_params.get("FordPrefGaugeStyle", return_default=True) or 0)
     # BluePilot: Cache param to avoid per-frame disk I/O (refreshed in existing 60-frame block)
@@ -91,6 +102,15 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
   def update_fade_out_bottom_overlay(self, _content_rect):
     """BluePilot: Skip sunnypilot's 3X fade overlay (its texture is the comma four's) — causes unwanted black gradient at bottom."""
 
+  def _read_replay_preference(self):
+    try:
+      return self._bp_params.get_bool("BPLightningReplay")
+    except Exception:
+      return False
+
+  def _capture_replay(self, rect):
+    replay.capture(ui_state, rect, self._replay_enabled)
+
   def _render(self, rect):
     """Override render to add blindspot, gauges, confidence ball on left."""
     bp_ui_log.tick()
@@ -99,9 +119,14 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
     # Refresh param periodically (~1s at 60fps)
     self._param_counter += 1
-    if self._param_counter >= 60:
+    if self._param_counter >= 60 or getattr(self, "_settings_session", None) != ui_state.started_frame:
+      self._settings_session = ui_state.started_frame
       self._param_counter = 0
       self._show_confidence_ball = self._bp_params.get_bool("BPShowConfidenceBall")
+      self._battery_enabled = self._bp_params.get_bool("FordPrefHybridBatteryStatus")
+      self._range_window = range_preference(self._bp_params)
+      self._lightning_details = lightning_trip.detail_preference(self._bp_params)
+      self._replay_enabled = self._read_replay_preference()
       self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
       try:
         self._cached_gauge_size = int(self._bp_params.get("FordPrefHybridDriveGaugeSize", return_default=True))
@@ -235,6 +260,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # BluePilot: Conditionally draw border
     if not self._hide_onroad_border:
       self._draw_border(rect)
+    self._capture_replay(rect)
 
   def _render_rad_racer_scene(self, rect: rl.Rectangle):
     """Render the full Rad Racer 8-bit scene: skyline, road, sprites, gauge cluster.
@@ -273,6 +299,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
 
     if not self._hide_onroad_border:
       self._draw_border(rect)
+    self._capture_replay(rect)
 
   def _get_dm_center_y(self, content_rect: rl.Rectangle) -> float:
     """Get the driver monitor face icon's vertical center Y coordinate.
@@ -300,8 +327,14 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
             content_rect to top of gauge area (0 if nothing visible). hybrid_active is True
             when at least one hybrid gauge was rendered (strip was used for torque).
     """
+    # The 3X layouts share one read-only sample. Other cars retain their original gauges.
+    reading = self._lightning_energy.poll(ui_state, self._battery_enabled, self._range_window)
+    self._battery_gauge_bp.lightning = self._battery_gauge_arched.lightning = reading
+    self._battery_gauge_bp.details = lightning_trip.details(ui_state, reading, self._lightning_details)
+
     # Arched style + powerflow on: use arched layout. Powerflow off → flat battery only.
-    if getattr(self, "_hybrid_gauge_style", GaugeStyle.flat) == GaugeStyle.arched:
+    # The expanded Lightning column fits the flat gauge. Compact preserves the user's arch.
+    if not self._battery_gauge_bp.details and getattr(self, "_hybrid_gauge_style", GaugeStyle.flat) == GaugeStyle.arched:
       self._power_flow_gauge_arched._update_state()
       if self._power_flow_gauge_arched._should_render():
         gauge_size = min(max(self._cached_gauge_size, 1), 2)  # 1 = small, 2 = large

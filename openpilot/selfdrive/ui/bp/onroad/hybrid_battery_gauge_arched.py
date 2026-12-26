@@ -4,7 +4,7 @@ Hybrid Battery Gauge (Arched style) for TICI UI
 Arc segment on the left end of the powerflow arch. Shares the same center and radius
 so the battery continues the top and bottom of the powerflow meter.
 - Upper half of arc: SOC % with animated fill (same animation as previous battery icon).
-- Bottom: volts and amps in powerflow string font.
+- Bottom: estimated kWh left and miles on Lightning, volts and amps on other vehicles.
 
 Only used when the hybrid gauge style is arched (FordPrefGaugeStyle = 1).
 """
@@ -12,6 +12,7 @@ import traceback
 import numpy as np
 import pyray as rl
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.bp.lib.lightning_energy import Reading
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -56,11 +57,12 @@ DISCHARGING_COLOR = rl.Color(255, 100, 100, 255)
 
 
 class HybridBatteryGaugeArched(Widget):
-  """Arched battery: arc segment left of powerflow. Upper half = SOC fill, bottom = volts/amps."""
+  """Arched battery: arc segment left of powerflow. Upper half = SOC fill, bottom = energy and range or volts/amps."""
 
   def __init__(self):
     super().__init__()
     self._params = Params()
+    self.lightning: Reading | None = None
     self._font_bold = gui_app.font(FontWeight.BOLD)
     self._left_offset = 0
     self._powerflow_visible = True  # When False, use solo rotation (3° CW) and 25 px left
@@ -85,6 +87,8 @@ class HybridBatteryGaugeArched(Widget):
       self._soc_filter.update(battery_data['soc'])
 
   def _should_render(self) -> bool:
+    if self.lightning is not None:
+      return True
     if not self._battery_status_enabled:
       return False
     sm = ui_state.sm
@@ -98,6 +102,9 @@ class HybridBatteryGaugeArched(Widget):
       return False
 
   def _get_battery_data(self):
+    if self.lightning is not None:
+      # An unavailable SOC has no fill and a dash label. It never substitutes for energy.
+      return {'soc': (self.lightning.half_percent or 0) / 2}
     sm = ui_state.sm
     try:
       car_state_bp = sm['carStateBP']
@@ -158,9 +165,7 @@ class HybridBatteryGaugeArched(Widget):
       if battery_data is None:
         return
       soc = battery_data['soc']
-      voltage = battery_data['voltage']
-      amps = battery_data['amps']
-      animated_soc = self._soc_filter.x
+      animated_soc = soc if self.lightning is not None else self._soc_filter.x
       fill_color = self._get_battery_fill_color(soc)
 
       cx, cy = self._get_cx_cy(rect)
@@ -227,7 +232,7 @@ class HybridBatteryGaugeArched(Widget):
 
       # SOC % text in center of upper half
       half_thickness = line_h / 2
-      soc_text = f"{int(soc)}%"
+      soc_text = self.lightning.soc_text if self.lightning is not None else f"{int(soc)}%"
       soc_angle_deg = (battery_start_angle + battery_end_angle) / 2
       soc_angle_rad = np.deg2rad(soc_angle_deg)
       soc_radius = mid_r + half_thickness / 2
@@ -253,14 +258,31 @@ class HybridBatteryGaugeArched(Widget):
       # 4) Bottom: volts and amps side by side (10% smaller, lowercase, no +/- on amps)
       va_font_size = int(font_size * 0.9)
       text_radius_bottom = mid_r + line_h / 2 - POWERFLOW_TEXT_Y_OFFSET * s
-      voltage_text = f"{int(voltage)}V"
-      amps_text = f"{int(abs(amps))}A"  # no sign; color indicates charge/discharge
       va_angle_deg = (battery_start_angle + battery_end_angle) / 2
       va_angle_rad = np.deg2rad(va_angle_deg)
       va_radius = text_radius_bottom - font_size * 0.6
       va_center_y_offset = 15 * s
       va_center_x = cx + np.cos(va_angle_rad) * va_radius
       va_center_y = cy + np.sin(va_angle_rad) * va_radius - va_center_y_offset  # up
+      if self.lightning is not None:
+        # Two rows inside the existing arch. Keep the upper SOC bar and the
+        # lower edge of the panel clear even at the smaller gauge scale.
+        limit = va_radius * np.deg2rad(BATTERY_ANGLE_SPAN) - 12 * s
+        for label, offset in ((f"{self.lightning.kwh_text} kWh", -20), (self.lightning.range_text, 11)):
+          pixels = int(29 * s)
+          size = measure_text_cached(self._font_bold, label, pixels)
+          if size.x > limit:
+            pixels = max(1, int(pixels * limit / size.x))
+            size = measure_text_cached(self._font_bold, label, pixels)
+          center = rl.Vector2(va_center_x - np.cos(va_angle_rad) * offset * s,
+                              va_center_y - np.sin(va_angle_rad) * offset * s)
+          rl.draw_text_pro(self._font_bold, label, center, rl.Vector2(size.x / 2, size.y / 2),
+                           va_angle_deg + 90, pixels, 0, TEXT_COLOR)
+        return
+
+      voltage, amps = battery_data['voltage'], battery_data['amps']
+      voltage_text = f"{int(voltage)}V"
+      amps_text = f"{int(abs(amps))}A"  # no sign; color indicates charge/discharge
       v_size = measure_text_cached(self._font_bold, voltage_text, va_font_size)
       a_size = measure_text_cached(self._font_bold, amps_text, va_font_size)
       gap = int(5 * s)

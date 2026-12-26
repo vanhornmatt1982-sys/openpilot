@@ -352,6 +352,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"FordPrefShowRadarLeadOverlay", {PERSISTENT | BACKUP, BOOL, "1"}},
     {"FordPrefRadarOverlaySize", {PERSISTENT | BACKUP, INT, "1"}},
     {"FordPrefHybridBatteryStatus", {PERSISTENT | BACKUP, BOOL, "0"}},
+    // BluePilot: preferred Lightning efficiency distance in miles, 0 = Auto.
+    {"BPLightningRangeMiles", {PERSISTENT | BACKUP, INT, "0"}},
+    {"BPLightningDetails", {PERSISTENT | BACKUP, INT, "1"}},
+    {"BPLightningDisplayHistory", {PERSISTENT | DONT_LOG, JSON}},
+    {"BPLightningReplay", {PERSISTENT | DONT_LOG, BOOL, "0"}},
+    // End BluePilot
     {"FordPrefHybridPowerFlow", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"FordPrefHybridDriveGaugeSize", {PERSISTENT | BACKUP, INT, "1"}},
     {"FordPrefGaugeStyle", {PERSISTENT | BACKUP, INT, "0"}},  // hybrid/EV gauge style: 0=flat, 1=arched

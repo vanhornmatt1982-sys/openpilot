@@ -1,3 +1,48 @@
+# Lightning display for the comma 3X
+
+Independent experimental dashboard for the F-150 Lightning based on [BluePilot 7.1.2](https://github.com/BluePilotDev/bluepilot/commit/e2032cfdf902074cbc94c51399eb26d74d1247ca). This branch follows its own commits. Future BluePilot releases require a separate merge.
+
+**Bench testing only.** The display has not been validated on a truck or a comma 3X. Do not use the projections to decide whether to skip a charging stop. Driver monitoring, its alerts, camera exposure and vehicle control logic are unchanged. The display adds no diagnostic requests or vehicle transmissions.
+
+## Using the panel
+
+Turn on **Settings → BluePilot → Visuals → Show Hybrid/EV Battery Status** in the normal driving theme. The additional options appear for a recognized Lightning in **Settings → BluePilot → Vehicle**. Configure and review them offroad.
+
+| Display | Information |
+| --- | --- |
+| Basic | Truck-reported charge and kWh plus estimated miles. Preserves the selected gauge style. |
+| Auto | Adds net battery power and coldest to warmest module temperatures. An active comma route shows predicted arrival percentage and kWh in place of mi/kWh. |
+| Pack | Keeps net power, module temperatures in °F and recent mi/kWh visible. |
+| Trip | Emphasizes distance remaining and predicted arrival energy and percentage. A negative energy balance appears as a shortfall. |
+
+Expanded modes use the flat gauge to keep the extra column clear of the existing arc. A replacement driving theme can hide the panel. **Draw** means energy leaving the pack. **Regen** indicates net incoming power while moving in a drive gear. This is an inference from pack power. **In** means other incoming power. The temperatures are reported module extremes, separate from outdoor and coolant temperatures.
+
+**Lightning range** selects 5, 15 or 30 miles of net energy use. Auto uses the longest valid window. The kWh display can work immediately after vehicle identification, while range needs at least five miles of uninterrupted history. An unavailable value appears as dashes. The parked comparison stays in memory until the next session or a UI restart.
+
+Arrival uses the existing comma navigation route and a recent GPS fix. A phone-only or Ford-only route is insufficient. The forecast subtracts route miles divided by recent mi/kWh from the truck's remaining kWh. It scales the reported charge percentage by the fraction of energy left. This approximation assumes a linear relationship, which can drift with temperature, load, elevation, speed and the vehicle's battery reserve. No extra arrival reserve is deducted.
+
+**Display backups** automatically retains up to ten local versions of ten gauge and appearance settings when the vehicle goes offroad and when the settings panel opens or closes offroad. Choose a version and confirm to restore. The current settings are saved for undo. A reset that clears local data also clears these backups. Credentials, driver monitoring, vehicle controls and the replay switch are excluded.
+
+**Last minute of driving screen** is off by default. It keeps a low-resolution sample of the full-screen road view in GPU memory up to twice per second, plus a separate clip around the most recent detected attention alert. Review under **Driving screen replay** after stopping and turning the ignition off. The sidebar, other screens, unsupported graphics modes and brief alerts between samples can result in gaps or a missing clip. One offscreen Mesa configuration produced blank frames in testing. Physical 3X playback is unverified. Road scenes and route details may be visible. This feature reads no cabin feed or audio, and saves no files. Erase in the viewer, disable replay or restart the UI to clear it.
+
+## Review and limitations
+
+The energy reader uses passive bus 0 signals documented in [BluePilot's Lightning signal definitions](https://github.com/BluePilotDev/bluepilot/blob/27ee5d0de4dfa6b79c15b266ac41b405fb93c25c/bluepilot/selfdrive/dc_charge/can_signals.py). Verify signals on the specific truck. Check boot, CAN freshness, drawing time, alert visibility, recovery after updates and graphics compatibility on a stationary test setup before considering use. This is an independent project and has no endorsement from upstream.
+
+Run the isolated Python tests from the repository root with Python 3.11 or later.
+
+```sh
+python3 -B -m unittest discover -s openpilot/selfdrive/ui/bp/tests -p 'test_lightning_*.py'
+```
+
+This project uses software from Haibin Wen and SUNNYPILOT LLC and is licensed under a custom license requiring permission for use.
+
+This software is licensed under a custom license requiring permission for use.
+
+See [LICENSE](LICENSE) and [LICENSE.md](LICENSE.md). The upstream guide below describes official BluePilot branches, including their installation addresses.
+
+---
+
 ![](openpilot/selfdrive/assets/img_bluepilot_boot.jpg)
 
 Table of Contents

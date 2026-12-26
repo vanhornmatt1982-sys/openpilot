@@ -45,6 +45,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_update_leads"),
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lead_indicator"),
     ("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp", "ChevronMetricsBP", "draw_lead_status"),
+    ("openpilot.selfdrive.ui.bp.onroad.hybrid_battery_gauge", "HybridBatteryGauge", "_draw_details"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "draw"),
     ("openpilot.system.ui.lib.shader_polygon", None, "draw_polygon"),
     ("openpilot.selfdrive.ui.bp.onroad.hud_renderer_bp", "HudRendererBP", "_render"),
@@ -81,7 +82,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "BPThemePack", "BPThemeAutoSea
                   "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
-                  "NavigationEnabled", "NavDestination", "CustomModelPathColor")
+                  "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPLightningDetails")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -95,6 +96,14 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
       ("lead overlay off, openpilot long", {"FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
        model + hud + ["ModelRendererBP._update_leads", "ModelRendererBP._draw_lead_indicator", "ChevronMetricsBP.draw_lead_status"]),
       ("lead overlay on, openpilot long", {}, {"op_long": True}, model + hud + lead),
+      ("Lightning basic", {"FordPrefHybridBatteryStatus": True, "BPLightningDetails": 0}, {"lightning": True},
+       model + hud + ["!HybridBatteryGauge._draw_details"]),
+      ("Lightning automatic", {"FordPrefHybridBatteryStatus": True, "BPLightningDetails": 1}, {"lightning": True},
+       model + hud + ["HybridBatteryGauge._draw_details"]),
+      ("Lightning pack", {"FordPrefHybridBatteryStatus": True, "BPLightningDetails": 2}, {"lightning": True},
+       model + hud + ["HybridBatteryGauge._draw_details"]),
+      ("Lightning trip without route", {"FordPrefHybridBatteryStatus": True, "BPLightningDetails": 3}, {"lightning": True},
+       model + hud + ["HybridBatteryGauge._draw_details"]),
       ("hybrid gauges flat", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}, {"hybrid": True}, model + hud),
       ("hybrid gauges arched", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True, "FordPrefGaugeStyle": 1},
        {"hybrid": True}, model + hud),
@@ -434,6 +443,11 @@ def main() -> None:
         feed(build_messages(opts))
         ui_state.update_params()
         view = view_cls()
+        if opts.get("lightning"):
+          from openpilot.selfdrive.ui.bp.lib.lightning_energy import Reading
+          from openpilot.selfdrive.ui.bp.lib.lightning_range import Projection
+          sample = Reading(1560, 120, Projection(5, 2.0, 156), -34.5, (16, 22), True)
+          view._lightning_energy.poll = lambda *_args: sample
         view.show_event()
         probed: list = []
 

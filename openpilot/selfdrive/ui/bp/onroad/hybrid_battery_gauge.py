@@ -4,7 +4,7 @@ Hybrid Battery Gauge Widget for TICI UI
 Displays a horizontal battery gauge with:
 - Battery shape (double A battery style)
 - State of charge percentage (to the right)
-- Voltage and Amps (below battery)
+- Estimated kWh left and miles on the Lightning, voltage and amps on other vehicles
 - Color coding: Green for charging (positive amps), Red for discharging (negative amps)
 """
 import traceback
@@ -12,6 +12,7 @@ import pyray as rl
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import get_bottom_dev_ui_offset
 from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.selfdrive.ui.bp.lib.lightning_energy import Reading
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -67,6 +68,8 @@ class HybridBatteryGauge(Widget):
   def __init__(self):
     super().__init__()
     self._params = Params()
+    self.lightning: Reading | None = None
+    self.details: tuple[str, ...] = ()
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
     self._font_bold = gui_app.font(FontWeight.BOLD)
     self._left_offset = 0
@@ -100,6 +103,8 @@ class HybridBatteryGauge(Widget):
 
   def _should_render(self) -> bool:
     """Check if battery gauge should be rendered"""
+    if self.lightning is not None:
+      return True
     if not self._battery_status_enabled:
       bp_ui_log.visibility("HybridBattery", False, reason="param_disabled")
       return False
@@ -123,6 +128,9 @@ class HybridBatteryGauge(Widget):
 
   def _get_battery_data(self):
     """Get battery data from carStateBP message"""
+    if self.lightning is not None:
+      # An unavailable SOC has no fill and a dash label. It never substitutes for energy.
+      return {'soc': (self.lightning.half_percent or 0) / 2}
     sm = ui_state.sm
     try:
       car_state_bp = sm['carStateBP']
@@ -196,6 +204,24 @@ class HybridBatteryGauge(Widget):
     if self._should_render():
       self._render(rect)
 
+  def _detail_width(self, scale: float) -> float:
+    return max(218, 414 * scale) if self.lightning is not None and self.details else 0.0
+
+  def _draw_details(self, x, y, height, width, gap):
+    # Keep the existing gauge height. An extra column shares the background.
+    x += gap
+    width -= gap
+    row = height / len(self.details)
+    for i, text in enumerate(self.details):
+      pixels = max(1, int(row * 0.87))
+      size = measure_text_cached(self._font_medium, text, pixels)
+      if size.x > width:
+        pixels = max(1, int(pixels * width / size.x))
+        size = measure_text_cached(self._font_medium, text, pixels)
+      center_y = y + (i + 0.5) * row
+      origin = rl.Vector2(x + (width - size.x) / 2, center_y - size.y / 2)
+      rl.draw_text_ex(self._font_medium, text, origin, pixels, 0, TEXT_COLOR)
+
   def get_bounding_rect(self, rect: rl.Rectangle, left_offset: int = 0,
                        x_offset: float = 0.0, y_offset: float = 0.0):
     """Return the background box rect if gauge would be visible, else None.
@@ -230,11 +256,11 @@ class HybridBatteryGauge(Widget):
     total_height = bat_h + va_y_off + (va_font * 2) + va_line_sp
     y = rect.y + rect.height - total_height - bat_y_margin
 
-    soc_text = f"{int(soc)}%"
+    soc_text = self.lightning.soc_text if self.lightning is not None else f"{int(soc)}%"
     soc_text_size = measure_text_cached(self._font_bold, soc_text, soc_font)
     soc_text_end_x = x + bat_w + term_w + soc_x_sp + soc_text_size.x
 
-    background_width = soc_text_end_x - x + bg_pad * 2
+    background_width = soc_text_end_x - x + bg_pad * 2 + self._detail_width(s)
     background_height = total_height + bg_pad * 2
     background_x = x - bg_pad
     background_y = y - bg_pad + y_offset
@@ -255,10 +281,8 @@ class HybridBatteryGauge(Widget):
         return
 
       soc = battery_data['soc']
-      voltage = battery_data['voltage']
-      amps = battery_data['amps']
 
-      animated_soc = self._soc_filter.x
+      animated_soc = soc if self.lightning is not None else self._soc_filter.x
 
       s = self._compute_scale(rect.width)
 
@@ -287,10 +311,10 @@ class HybridBatteryGauge(Widget):
       y = rect.y + rect.height - total_height - bat_y_margin + self._y_offset
 
       # Background box dimensions
-      soc_text = f"{int(soc)}%"
+      soc_text = self.lightning.soc_text if self.lightning is not None else f"{int(soc)}%"
       soc_text_size = measure_text_cached(self._font_bold, soc_text, soc_font)
       soc_text_end_x = x + bat_w + term_w + soc_x_sp + soc_text_size.x
-      background_width = soc_text_end_x - x + bg_pad * 2
+      background_width = soc_text_end_x - x + bg_pad * 2 + self._detail_width(s)
       background_height = total_height + bg_pad * 2
       background_x = x - bg_pad
       background_y = y - bg_pad
@@ -342,6 +366,25 @@ class HybridBatteryGauge(Widget):
         soc_font, 0, TEXT_COLOR
       )
 
+      if self.lightning is not None:
+        # Use the original two text rows without expanding toward the driver monitor.
+        extra = self._detail_width(s)
+        w = background_width - 2 * bg_pad - extra
+        if extra:
+          self._draw_details(x + w, y, total_height, extra, bg_pad)
+        top = y + bat_h + va_y_off
+        for font, text, baseline, pixels in (
+          (self._font_bold, f"{self.lightning.kwh_text} kWh", top, va_font),
+          (self._font_medium, self.lightning.range_text, top + va_font + va_line_sp, va_font),
+        ):
+          measured = measure_text_cached(font, text, pixels)
+          if measured.x > w:
+            pixels = max(1, int(pixels * w / measured.x))
+            measured = measure_text_cached(font, text, pixels)
+          rl.draw_text_ex(font, text, rl.Vector2(x + (w - measured.x) / 2, baseline), pixels, 0, TEXT_COLOR)
+        return
+
+      voltage, amps = battery_data['voltage'], battery_data['amps']
       # Voltage and amps below battery
       voltage_text = f"{int(voltage)}V"
       amps_text = f"{int(amps):+d}A"

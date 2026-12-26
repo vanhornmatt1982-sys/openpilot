@@ -31,7 +31,9 @@ from openpilot.selfdrive.ui.bp.widgets.model_path_color_dialog_bp import ModelPa
 from openpilot.selfdrive.ui.bp.lib.blendful import blendful_running
 from opendbc.bluepilot_lateral.core.lateral_curv_ext import PrimaryLateralControl
 from openpilot.selfdrive.ui.bp.onroad.augmented_road_view_bp import GaugeStyle
-from openpilot.selfdrive.ui.bp.lib import jetlink_settings, jetlink_status
+from openpilot.selfdrive.ui.bp.lib import jetlink_settings, jetlink_status, lightning_range, lightning_trip, lightning_backup
+from openpilot.selfdrive.ui.bp.lib.lightning_replay import replay
+from openpilot.selfdrive.ui.bp.lib.lightning_energy import LIGHTNING
 from openpilot.selfdrive.ui.bp.widgets.live_description_item import live_text_item
 from openpilot.bluepilot.system.fw_status import report as fw_status_report
 
@@ -100,6 +102,7 @@ class BluePilotLayout(Widget):
       ("BPUseCustomSounds", self._use_custom_sounds),
       ("FordPrefShowRadarLeadOverlay", self._show_ford_radar_overlay),
       ("FordPrefHybridBatteryStatus", self._show_hybrid_battery_status),
+      ("BPLightningReplay", self._replay_toggle),
       ("FordPrefHybridPowerFlow", self._show_hybrid_power_flow),
       ("enable_human_turn_detection_curv", self._enable_human_turn_detection),
       ("BlinkerPauseLaneChange", self._disable_lane_change_under_speed),
@@ -118,6 +121,7 @@ class BluePilotLayout(Widget):
     )
 
     ui_state.add_offroad_transition_callback(self._update_toggles)
+    ui_state.add_offroad_transition_callback(self._save_display_backup)
 
   def _initialize_items(self):
     """Initialize all BluePilot menu items."""
@@ -322,10 +326,55 @@ class BluePilotLayout(Widget):
     # Hybrid battery status toggle
     self._show_hybrid_battery_status = toggle_item(
       lambda: tr("Show Hybrid/EV Battery Status"),
-      lambda: tr("Display hybrid battery gauge with SOC, voltage, and amps."),
+      lambda: tr("Show battery percent, estimated kWh and range on the Lightning. Other vehicles show percent, voltage and current."),
       initial_state=self._safe_get_bool(self._params, "FordPrefHybridBatteryStatus"),
       callback=lambda state: self._toggle_callback(state, "FordPrefHybridBatteryStatus"),
       icon="warning.png"
+    )
+
+    self._range_distance = multiple_button_item(
+      lambda: tr("Lightning range"),
+      lambda: tr("Pick the distance used to estimate remaining miles. Auto uses the longest available average. "
+                 "A dash means there is no reliable estimate yet. Estimates include no arrival reserve."),
+      buttons=[lambda: tr("Auto"), lambda: tr("5 mi"), lambda: tr("15 mi"), lambda: tr("30 mi")],
+      button_width=158,
+      selected_index=lightning_range.CHOICES.index(lightning_range.preference(self._params)),
+      callback=self._set_range_distance,
+    )
+    self._range_distance.action_item.set_enabled(lambda: ui_state.is_offroad())
+    self._range_report = live_text_item(
+      lambda: tr("Lightning range comparison"),
+      lambda: tr("Last sample") if ui_state.is_offroad() else tr("Park to review"),
+      description=lambda: lightning_range.review.describe() if ui_state.is_offroad() else tr("Check after the drive."),
+    )
+
+    self._detail_mode = multiple_button_item(
+      lambda: tr("Lightning display"),
+      lambda: tr("Turn on the battery gauge in Visuals. Basic uses the selected gauge style. The other modes use a flat panel. "
+                 "Auto shows pack power, coldest and warmest modules in °F, and estimated charge at arrival on an active comma route. "
+                 "Pack shows efficiency instead. Trip emphasizes arrival. Estimates depend on recent consumption and include no reserve."),
+      buttons=[lambda: tr("Basic"), lambda: tr("Auto"), lambda: tr("Pack"), lambda: tr("Trip")],
+      button_width=154,
+      selected_index=lightning_trip.detail_preference(self._params),
+      callback=self._set_lightning_details,
+    )
+    self._detail_mode.action_item.set_enabled(ui_state.is_offroad)
+    self._restore_display = button_item(
+      lambda: tr("Display backups"), lambda: tr("Restore"),
+      lambda: tr("Save up to ten versions of display and gauge settings locally when opening or leaving this menu while offroad. "
+                 "Restoring a version also saves your current settings. Does not include driving settings or replay data."),
+      callback=self._choose_display_backup, enabled=ui_state.is_offroad,
+    )
+    self._replay_toggle = toggle_item(
+      lambda: tr("Last minute of driving screen"),
+      lambda: tr("Keep a low-resolution preview of the road display and the most recent attention alert in memory. "
+                 "It can include road images and trip information. No audio or cabin feed. Turning this off clears the preview."),
+      initial_state=self._safe_get_bool(self._params, "BPLightningReplay"),
+      callback=self._set_replay, enabled=ui_state.is_offroad,
+    )
+    self._play_replay = button_item(
+      lambda: tr("Driving screen replay"), lambda: tr("View"),
+      description=replay.status, callback=self._view_replay, enabled=ui_state.is_offroad,
     )
 
     # Hybrid power flow toggle
@@ -801,6 +850,12 @@ class BluePilotLayout(Widget):
       self._show_hands_free_ui,
       self._steer_angle_curvature,
       self._vbatt_pause_charging,
+      self._detail_mode,
+      self._range_distance,
+      self._range_report,
+      self._restore_display,
+      self._replay_toggle,
+      self._play_replay,
       self._fw_report_btn,
     ])
     self._vehicle_header = vehicle_section[0]
@@ -976,6 +1031,11 @@ class BluePilotLayout(Widget):
     """Update toggle states from params. just_toggled: {param: value} for params we just wrote (avoids refresh race)."""
     ui_state.update_params()
     fresh = just_toggled or {}
+    is_lightning = getattr(ui_state.CP, "carFingerprint", None) == LIGHTNING
+    for item in (self._detail_mode, self._range_distance, self._range_report, self._restore_display, self._replay_toggle, self._play_replay):
+      self._vehicle_header.set_item_visible(item, is_lightning)
+    self._detail_mode.action_item.set_selected_button(lightning_trip.detail_preference(self._params))
+    self._range_distance.action_item.set_selected_button(lightning_range.CHOICES.index(lightning_range.preference(self._params)))
     # Report Firmware Status: Fords only (the car last fingerprinted)
     self._vehicle_header.set_item_visible(self._fw_report_btn, ui_state.CP is not None and str(ui_state.CP.brand) == "ford")
 
@@ -1061,6 +1121,7 @@ class BluePilotLayout(Widget):
     super().show_event()
     self._scroller.show_event()
     self._update_toggles()
+    self._save_display_backup()
     self._model_path_color_label = model_path_color_label(
       self._safe_get(self._params, MODEL_PATH_COLOR_PARAM, "Stock")
     )
@@ -1068,6 +1129,7 @@ class BluePilotLayout(Widget):
     self._wifi_manager.set_active(True)
 
   def hide_event(self):
+    self._save_display_backup()
     super().hide_event()
     # Disable WiFi scanning when BluePilot menu is hidden
     self._wifi_manager.set_active(False)
@@ -1258,6 +1320,83 @@ class BluePilotLayout(Widget):
     """JetLink's link selector: Off or USB, offroad only (the buttons are disabled onroad too)."""
     if not jetlink_settings.write_link(self._params, button_index, ui_state.is_offroad()):
       self._jetlink_link_btn.action_item.set_selected_button(jetlink_settings.selected_index(self._params))
+
+  def _lightning_parked(self) -> bool:
+    return ui_state.is_offroad() and getattr(ui_state.CP, "carFingerprint", None) == LIGHTNING
+
+  def _save_display_backup(self):
+    if self._lightning_parked():
+      lightning_backup.snapshot(self._params, self._lightning_parked)
+
+  def _choose_display_backup(self):
+    if not self._lightning_parked():
+      return
+    options = lightning_backup.choices(self._params, self._lightning_parked)
+    if not options:
+      gui_app.push_widget(alert_dialog(tr("No earlier display settings are available.")))
+      return
+    labels = [v.label for v in options]
+
+    def selected(result):
+      if result != DialogResult.CONFIRM or not self._lightning_parked() or dialog.selection not in labels:
+        return
+      target = options[labels.index(dialog.selection)]
+
+      def confirm(answer):
+        if answer == DialogResult.CONFIRM and self._lightning_parked():
+          ok = lightning_backup.restore(self._params, target, self._lightning_parked, confirmed=True)
+          self._update_toggles()
+          message = tr("Display settings restored.") if ok else tr("Restore incomplete. Check display settings.")
+          gui_app.push_widget(alert_dialog(message))
+
+      gui_app.push_widget(ConfirmDialog(tr("Restore display settings from {version}?").format(version=target.label),
+                                       tr("Restore"), callback=confirm))
+
+    dialog = MultiOptionDialog(tr("Display backups"), labels, callback=selected)
+    gui_app.push_widget(dialog)
+
+  def _set_lightning_details(self, index: int):
+    if self._lightning_parked() and index in range(4):
+      try:
+        self._params.put(lightning_trip.DETAIL_SETTING, index, block=True)
+      except (UnknownKeyName, OSError, RuntimeError):
+        pass
+    self._detail_mode.action_item.set_selected_button(lightning_trip.detail_preference(self._params))
+
+  def _set_replay(self, enabled: bool):
+    key = "BPLightningReplay"
+    if self._lightning_parked():
+      try:
+        self._params.put_bool(key, enabled, block=True)
+      except (UnknownKeyName, OSError, RuntimeError):
+        pass
+      if enabled != self._safe_get_bool(self._params, key):
+        gui_app.push_widget(alert_dialog(tr("Could not save the replay setting. Check the switch before leaving this menu.")))
+      if enabled and self._safe_get_bool(self._params, key):
+        replay.prepare()
+        if replay.failed:
+          gui_app.push_widget(alert_dialog(replay.status()))
+      else:
+        replay.clear()
+    self._replay_toggle.action_item.set_state(self._safe_get_bool(self._params, key))
+
+  def _view_replay(self):
+    if self._lightning_parked():
+      if self._safe_get_bool(self._params, "BPLightningReplay") and replay.available():
+        if not replay.open():
+          gui_app.push_widget(alert_dialog(tr("Stop the vehicle and turn off the ignition before viewing replay.")))
+      else:
+        gui_app.push_widget(alert_dialog(replay.status()))
+
+  def _set_range_distance(self, button_index: int):
+    if ui_state.is_offroad() and 0 <= button_index < len(lightning_range.CHOICES):
+      try:
+        self._params.put(lightning_range.SETTING, lightning_range.CHOICES[button_index], block=True)
+        self._range_distance.action_item.set_selected_button(button_index)
+        return
+      except (UnknownKeyName, OSError, RuntimeError):
+        pass
+    self._range_distance.action_item.set_selected_button(lightning_range.CHOICES.index(lightning_range.preference(self._params)))
 
   def _set_hybrid_gauge_size(self, button_index: int):
     """Handle hybrid gauge size button selection. Buttons are 0/1/2, param stores 1/2/3."""
