@@ -8,6 +8,7 @@ DISPLAY = {
   "FordPrefHybridBatteryStatus": False, "FordPrefHybridPowerFlow": False, "BPRainbowLines": False,
   "BPShowConfidenceBall": True, "BPAnimateSteeringWheel": True, "BPLightningRangeMiles": 0,
   "BPLightningDetails": 1, "FordPrefGaugeStyle": 0, "FordPrefHybridDriveGaugeSize": 1, "FordPrefRadarOverlaySize": 1,
+  "BPLightningCleanOverlay": False,
 }
 
 
@@ -72,6 +73,37 @@ class TestDisplayHistory(unittest.TestCase):
     self.assertEqual(self.params.data["BPLightningDetails"], 3)
     self.assertIs(self.params.data["FordPrefHybridBatteryStatus"], True)
 
+  def test_legacy_restore_and_overlay_undo(self):
+    settings = DISPLAY.copy()
+    del settings["BPLightningCleanOverlay"]
+    self.params.data[history.HISTORY] = {"schema": 1, "versions": [{"number": 6, "saved": 100, "settings": settings}]}
+    self.assertTrue(history.snapshot(self.params, self.offroad))
+    self.assertFalse(self.params.writes)
+    self.params.data["BPLightningCleanOverlay"] = True
+    target = history.previous(self.params, self.offroad)
+    self.assertEqual(target.number, 6)
+    self.assertTrue(history.restore(self.params, target, self.offroad, confirmed=True))
+    self.assertIs(self.params.data["BPLightningCleanOverlay"], False)
+    data = self.params.data[history.HISTORY]
+    self.assertEqual(data["schema"], 2)
+    self.assertEqual(data["versions"][0]["settings"], DISPLAY)
+    undo = history.previous(self.params, self.offroad)
+    self.assertEqual(undo.number, 7)
+    self.assertTrue(history.restore(self.params, undo, self.offroad, confirmed=True))
+    self.assertIs(self.params.data["BPLightningCleanOverlay"], True)
+
+  def test_strict_keys_for_both_schemas(self):
+    legacy = DISPLAY.copy()
+    del legacy["BPLightningCleanOverlay"]
+    incomplete = legacy.copy()
+    del incomplete["BPShowConfidenceBall"]
+    for schema, settings in ((1, incomplete), (1, DISPLAY), (1, {**legacy, "WifiFavoriteSSID": "test"}), (2, legacy)):
+      with self.subTest(schema=schema, settings=settings):
+        self.params.data[history.HISTORY] = {"schema": schema, "versions": [{"number": 1, "saved": 10, "settings": settings}]}
+        self.assertFalse(history.snapshot(self.params, self.offroad))
+        self.assertEqual(history.choices(self.params, self.offroad), ())
+        self.assertFalse(self.params.writes)
+
   def test_newest_first_bounded_history_and_evicted_version(self):
     stale = self.target()
     for i in range(12):
@@ -103,13 +135,13 @@ class TestDisplayHistory(unittest.TestCase):
     target = self.target()
     version = self.params.data[history.HISTORY]["versions"][0]
     self.params.writes.clear()
-    for invalid in ({"WifiFavoriteSSID": "anything"}, {"FordPrefHybridBatteryStatus": 1},
+    for invalid in ({"WifiFavoriteSSID": "anything"}, {"FordPrefHybridBatteryStatus": 1}, {"BPLightningCleanOverlay": 1},
                     {"BPLightningRangeMiles": 6}, {"BPLightningDetails": False}, {"FordPrefGaugeStyle": 2}):
       version["settings"] = {**DISPLAY, **invalid}
       self.assertEqual(history.choices(self.params, self.offroad), ())
       self.assertFalse(history.restore(self.params, target, self.offroad, confirmed=True))
     version["settings"] = DISPLAY.copy()
-    self.params.data[history.HISTORY]["schema"] = 2
+    self.params.data[history.HISTORY]["schema"] = 3
     self.assertFalse(history.snapshot(self.params, self.offroad))
     self.assertFalse(self.params.writes)
 

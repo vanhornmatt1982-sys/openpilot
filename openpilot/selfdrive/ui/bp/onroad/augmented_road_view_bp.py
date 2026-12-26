@@ -1,6 +1,7 @@
 from enum import IntEnum
 import pyray as rl
 from openpilot.cereal import log
+from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.common.params import Params
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.onroad.augmented_road_view import AugmentedRoadView
@@ -12,7 +13,7 @@ from openpilot.selfdrive.ui.bp.onroad.model_renderer_bp import ModelRendererBP
 from openpilot.selfdrive.ui.bp.onroad.driver_state_bp import DriverStateRendererBP
 from openpilot.selfdrive.ui.bp.lib.dm_icon_style import DMIconStyle
 from openpilot.selfdrive.ui.bp.lib.lightning_energy import LightningEnergy
-from openpilot.selfdrive.ui.bp.lib import lightning_trip
+from openpilot.selfdrive.ui.bp.lib import lightning_overlay, lightning_trip
 from openpilot.selfdrive.ui.bp.lib.lightning_replay import replay
 from openpilot.selfdrive.ui.bp.lib.lightning_range import preference as range_preference
 from openpilot.selfdrive.ui.bp.onroad.hybrid_battery_gauge import HybridBatteryGauge
@@ -84,6 +85,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     self._battery_enabled = self._bp_params.get_bool("FordPrefHybridBatteryStatus")
     self._range_window = range_preference(self._bp_params)
     self._lightning_details = lightning_trip.detail_preference(self._bp_params)
+    self._clean_overlay = self._bp_params.get_bool("BPLightningCleanOverlay")
     self._replay_enabled = self._read_replay_preference()
     if self._replay_enabled:
       replay.prepare()
@@ -126,6 +128,7 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
       self._battery_enabled = self._bp_params.get_bool("FordPrefHybridBatteryStatus")
       self._range_window = range_preference(self._bp_params)
       self._lightning_details = lightning_trip.detail_preference(self._bp_params)
+      self._clean_overlay = self._bp_params.get_bool("BPLightningCleanOverlay")
       self._replay_enabled = self._read_replay_preference()
       self._hide_onroad_border = self._bp_params.get_bool("BPHideOnroadBorder")
       try:
@@ -171,11 +174,18 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # takes over the whole render; pack scenes draw a background pass here and a
     # foreground pass just before alerts.
     _scene = theme_scene.active_scene()
+    # Use one decision for every layer. Re-evaluate on stream, theme and car changes.
+    self._hud_renderer.clean_overlay = self.model_renderer.clean_overlay = lightning_overlay.active(
+      self._clean_overlay, getattr(ui_state.CP, "carFingerprint", None),
+      hidden=self._should_hide_camera_view(), cabin=self._stream_type == VisionStreamType.VISION_STREAM_CABIN, themed=_scene is not None,
+    )
     if _scene is not None and _scene.replaces_hud():
       self._render_rad_racer_scene(rect)
       return
     if _scene is not None:
       _scene.draw_background(self._content_rect, getattr(self, "_bp_hide_camera_view", False))
+    if self._hud_renderer.clean_overlay:
+      self._hud_renderer.draw_camera_shade(self._content_rect)
 
     # Render model (uses full content rect for camera-space overlays)
     self.model_renderer.render(self._content_rect)
@@ -330,11 +340,11 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # The 3X layouts share one read-only sample. Other cars retain their original gauges.
     reading = self._lightning_energy.poll(ui_state, self._battery_enabled, self._range_window)
     self._battery_gauge_bp.lightning = self._battery_gauge_arched.lightning = reading
-    self._battery_gauge_bp.details = lightning_trip.details(ui_state, reading, self._lightning_details)
+    expanded = reading is not None and self._lightning_details != lightning_trip.COMPACT
 
     # Arched style + powerflow on: use arched layout. Powerflow off → flat battery only.
     # The expanded Lightning column fits the flat gauge. Compact preserves the user's arch.
-    if not self._battery_gauge_bp.details and getattr(self, "_hybrid_gauge_style", GaugeStyle.flat) == GaugeStyle.arched:
+    if not expanded and getattr(self, "_hybrid_gauge_style", GaugeStyle.flat) == GaugeStyle.arched:
       self._power_flow_gauge_arched._update_state()
       if self._power_flow_gauge_arched._should_render():
         gauge_size = min(max(self._cached_gauge_size, 1), 2)  # 1 = small, 2 = large
@@ -349,14 +359,28 @@ class AugmentedRoadViewBP(CameraViewBP, AugmentedRoadView, BlindspotRendererMixi
     # Driver monitor center Y — container will be vertically centered to this
     dm_center_y = self._get_dm_center_y(content_rect)
 
+    pf_visible = self._power_flow_gauge.should_render()
+    torque_height = TORQUE_STRIP_HEIGHT + TORQUE_STRIP_GAP if ui_state.torque_bar else 0
+    # Leave the paired gauges intact when Power Flow is visible. Never crowd the driver icon.
+    if self._hud_renderer.clean_overlay and reading is not None and not pf_visible:
+      available = content_rect.width - ball_offset
+      width = lightning_overlay.strip_width(available, expanded, self._cached_gauge_size == 1)
+      if width:
+        height = lightning_overlay.HEIGHT + torque_height
+        panel = rl.Rectangle(left_offset + (available - width) / 2, dm_center_y - height / 2, width, height)
+        self._battery_gauge_bp.draw_energy_strip(panel, reading, self._lightning_details, torque_height)
+        if torque_height:
+          self._torque_bar.render_strip(rl.Rectangle(panel.x + 20, panel.y + 6, width - 40, TORQUE_STRIP_HEIGHT))
+        return content_bottom - panel.y, True
+
+    self._battery_gauge_bp.details = lightning_trip.details(ui_state, reading, self._lightning_details)
     # Check visibility of each element
     battery_rect = self._battery_gauge_bp.get_bounding_rect(content_rect, left_offset)
-    pf_visible = self._power_flow_gauge.should_render()
     hybrid_active = battery_rect is not None or pf_visible
     torque_strip_visible = ui_state.torque_bar and hybrid_active
 
     # Strip adds height to the container when visible
-    strip_allocation = (TORQUE_STRIP_HEIGHT + TORQUE_STRIP_GAP) if torque_strip_visible else 0
+    strip_allocation = torque_height if hybrid_active else 0
 
     # Track the top of the gauge area
     gauge_top = content_bottom  # default: nothing visible, no offset

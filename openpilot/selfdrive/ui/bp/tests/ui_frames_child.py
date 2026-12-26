@@ -46,6 +46,7 @@ COUNTED = {
     ("openpilot.selfdrive.ui.bp.onroad.model_renderer_bp", "ModelRendererBP", "_draw_lead_indicator"),
     ("openpilot.selfdrive.ui.bp.onroad.chevron_metrics_bp", "ChevronMetricsBP", "draw_lead_status"),
     ("openpilot.selfdrive.ui.bp.onroad.hybrid_battery_gauge", "HybridBatteryGauge", "_draw_details"),
+    ("openpilot.selfdrive.ui.bp.onroad.hybrid_battery_gauge", "HybridBatteryGauge", "draw_energy_strip"),
     ("openpilot.selfdrive.ui.sunnypilot.onroad.blendful", "BlendfulRenderer", "draw"),
     ("openpilot.system.ui.lib.shader_polygon", None, "draw_polygon"),
     ("openpilot.selfdrive.ui.bp.onroad.hud_renderer_bp", "HudRendererBP", "_render"),
@@ -82,7 +83,7 @@ DISPLAY_PARAMS = ("FordPrefShowRadarLeadOverlay", "BPThemePack", "BPThemeAutoSea
                   "BPSteeringWheelIconStyle", "BPAnimateSteeringWheel", "BpShowLateralControl", "BlindSpot",
                   "ShowBlindspotOverlay", "ShowBrakeStatus", "BPRainbowLines", "BPHideCameraView", "BPHideOnroadBorder",
                   "mici_hide_onroad_fade", "FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "FordPrefGaugeStyle", "RainbowMode",
-                  "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPLightningDetails")
+                  "NavigationEnabled", "NavDestination", "CustomModelPathColor", "BPLightningDetails", "BPLightningCleanOverlay")
 
 
 def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, dict, list[str]]]:
@@ -91,6 +92,9 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
   if family == "tici":
     hud = ["HudRendererBP._render", "SteeringWheelBP._render"]
     lead = ["ModelRendererBP._update_leads", "ChevronMetricsBP.draw_lead_status"]
+    clean = {"BPLightningCleanOverlay": True, "FordPrefHybridBatteryStatus": True, "BPThemeAutoSeasonal": False,
+             "BPThemePack": "", "CustomModelPathColor": "Stock", "FordPrefHybridPowerFlow": False}
+    strip = "HybridBatteryGauge.draw_energy_strip"
     cases = [
       ("defaults", {}, {}, model + hud + lead),
       ("lead overlay off, openpilot long", {"FordPrefShowRadarLeadOverlay": False}, {"op_long": True},
@@ -104,6 +108,14 @@ def onroad_cases(family: str, theme_packs: list[str]) -> list[tuple[str, dict, d
        model + hud + ["HybridBatteryGauge._draw_details"]),
       ("Lightning trip without route", {"FordPrefHybridBatteryStatus": True, "BPLightningDetails": 3}, {"lightning": True},
        model + hud + ["HybridBatteryGauge._draw_details"]),
+      ("Lightning clean camera", clean, {"lightning": True}, model + hud + [strip, "clean path", "!HybridBatteryGauge._draw_details"]),
+      ("Lightning clean with blind spot", {**clean, "BPLightningDetails": 0, "ShowBlindspotOverlay": True, "BPShowConfidenceBall": True},
+       {"lightning": True, "blind_spot": True, "red_right_edge": True}, model + hud + [strip, "BlindspotRendererMixin._draw_blindspot_screen_edges"]),
+      ("Lightning clean with longitudinal", {**clean, "BPLightningDetails": 2}, {"lightning": True, "op_long": True},
+       model + hud + [strip, "!clean path"]),
+      ("Lightning clean trip, no route", {**clean, "BPLightningDetails": 3}, {"lightning": True}, model + hud + [strip]),
+      ("Minimal camera overrides clean", {**clean, "BPHideCameraView": True}, {"lightning": True}, model + hud + ["!" + strip, "!clean path"]),
+      ("Other Ford with clean enabled", clean, {}, model + hud + ["!" + strip, "!clean path"]),
       ("hybrid gauges flat", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True}, {"hybrid": True}, model + hud),
       ("hybrid gauges arched", {"FordPrefHybridBatteryStatus": True, "FordPrefHybridPowerFlow": True, "FordPrefGaugeStyle": 1},
        {"hybrid": True}, model + hud),
@@ -195,6 +207,9 @@ def build_messages(opts: dict) -> dict:
   ctl.lateralControlState.init("angleState")
 
   cp = msg("carParams")
+  if opts.get("lightning"):
+    from openpilot.selfdrive.ui.bp.lib.lightning_energy import LIGHTNING
+    cp.carFingerprint = LIGHTNING
   cp.openpilotLongitudinalControl = bool(opts.get("op_long"))
   cp.brand = "ford"
 
@@ -378,6 +393,8 @@ def main() -> None:
     def model_path_polygon(*args, **kwargs):
       if kwargs.get("gradient") is not None:
         calls["model path gradient"] += 1
+        if FAMILY == "tici" and kwargs["gradient"] is renderer_module.CLEAN_PATH:
+          calls["clean path"] += 1
       return renderer_draw_polygon(*args, **kwargs)
     renderer_module.draw_polygon = model_path_polygon
     # polygons drawn by sunnypilot's lane-center line itself (BlendfulRenderer.draw returns early when lateral is off)
@@ -434,6 +451,9 @@ def main() -> None:
         for k, v in case_params.items():
           put(k, v)
         cp = car.CarParams.new_message(openpilotLongitudinalControl=bool(opts.get("op_long")), brand="ford")
+        if opts.get("lightning"):
+          from openpilot.selfdrive.ui.bp.lib.lightning_energy import LIGHTNING
+          cp.carFingerprint = LIGHTNING
         put("CarParams", cp.to_bytes())
         put("CarParamsPersistent", cp.to_bytes())
         reset_theme_caches()

@@ -8,10 +8,12 @@ from openpilot.selfdrive.ui.bp.lib.lightning_range import CHOICES, SETTING
 
 HISTORY = "BPLightningDisplayHistory"
 LIMIT = 10
+SCHEMA = 2
+_OVERLAY = "BPLightningCleanOverlay"
 
 # Deliberately narrower than Params' BACKUP flag, which includes connection and driving settings.
 _FLAGS = ("FordPrefHybridBatteryStatus", "FordPrefHybridPowerFlow", "BPRainbowLines",
-          "BPShowConfidenceBall", "BPAnimateSteeringWheel")
+          "BPShowConfidenceBall", "BPAnimateSteeringWheel", _OVERLAY)
 _OPTIONS = {
   SETTING: CHOICES,
   "BPLightningDetails": (0, 1, 2, 3),
@@ -52,7 +54,8 @@ def _history(params) -> list[Version]:
   data = params.get(HISTORY)
   if data is None:
     return []
-  if not isinstance(data, dict) or set(data) != {"schema", "versions"} or type(data["schema"]) is not int or data["schema"] != 1:
+  if (not isinstance(data, dict) or set(data) != {"schema", "versions"}
+      or type(data["schema"]) is not int or data["schema"] not in (1, SCHEMA)):
     raise ValueError("Unknown display backup format")
   if not isinstance(data["versions"], list) or len(data["versions"]) > LIMIT:
     raise ValueError("Invalid display history length")
@@ -63,7 +66,13 @@ def _history(params) -> list[Version]:
     number, saved = row["number"], row["saved"]
     if type(number) is not int or number <= (rows[-1].number if rows else 0) or type(saved) is not int or not 0 <= saved < 4102444800:
       raise ValueError("Invalid display backup metadata")
-    rows.append(Version(number, saved, _values(row["settings"])))
+    settings = row["settings"]
+    if data["schema"] == 1:
+      # Old snapshots used the original camera layout. Upgrade on the next changed save.
+      if not isinstance(settings, dict) or _OVERLAY in settings:
+        raise ValueError("Invalid legacy display backup")
+      settings = {**settings, _OVERLAY: False}
+    rows.append(Version(number, saved, _values(settings)))
   return rows
 
 
@@ -76,7 +85,7 @@ def _save(params, versions: list[Version], current: tuple[bool | int, ...], is_o
   if not is_offroad():
     return False
   # Native Params replaces a key atomically. Check that the write persisted before relying on it for undo.
-  params.put(HISTORY, {"schema": 1, "versions": data}, block=True)
+  params.put(HISTORY, {"schema": SCHEMA, "versions": data}, block=True)
   return _history(params) == rows
 
 

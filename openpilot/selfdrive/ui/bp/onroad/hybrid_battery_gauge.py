@@ -13,6 +13,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.sunnypilot.onroad.developer_ui import get_bottom_dev_ui_offset
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.selfdrive.ui.bp.lib.lightning_energy import Reading
+from openpilot.selfdrive.ui.bp.lib import lightning_overlay
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
@@ -221,6 +222,68 @@ class HybridBatteryGauge(Widget):
       center_y = y + (i + 0.5) * row
       origin = rl.Vector2(x + (width - size.x) / 2, center_y - size.y / 2)
       rl.draw_text_ex(self._font_medium, text, origin, pixels, 0, TEXT_COLOR)
+
+  def draw_energy_strip(self, panel: rl.Rectangle, reading: Reading, mode: int, strip_allocation: float) -> None:
+    """Draw the same sample as the flat gauge in a single row below the torque strip."""
+    fields = lightning_overlay.columns(ui_state, reading, mode)
+    width = panel.width / len(fields)
+    top = panel.y + strip_allocation
+    muted = rl.Color(186, 202, 219, 255)
+    accent = rl.Color(110, 194, 255, 255)
+    green = rl.Color(101, 226, 167, 255)
+    amber = rl.Color(255, 193, 91, 255)
+    line = rl.Color(213, 229, 248, 52)
+    rl.draw_rectangle_rounded(panel, 0.42, 10, rl.Color(11, 18, 28, 226))
+    rl.draw_rectangle_rounded_lines_ex(panel, 0.42, 10, 1.5, line)
+    for index, (label, value) in enumerate(fields):
+      left = panel.x + index * width
+      center = left + width / 2
+      if index:
+        rl.draw_line_ex(rl.Vector2(left, top + 24), rl.Vector2(left, top + 88), 2, line)
+      color = TEXT_COLOR
+      if label in ("REGEN", "IN"):
+        color = green
+      elif label == "SHORT BY" or value == "Deficit":
+        color = amber
+      elif label == "RANGE" and reading.projection is not None:
+        color = accent
+
+      self._strip_text(label, center, top + 30, width - 16, 25, muted)
+      if index == 0:
+        # The battery only encodes reported SOC. Unknown and zero have distinct text.
+        body = rl.Rectangle(left + 19, top + 61, 50, 26)
+        rl.draw_rectangle_rounded_lines_ex(body, 0.36, 8, 2.5, muted)
+        rl.draw_rectangle_rounded(rl.Rectangle(body.x + 54, top + 69, 4, 10), 0.6, 4, muted)
+        if reading.half_percent:
+          soc = reading.half_percent / 2
+          fill = green if soc >= 50 else self._get_battery_fill_color(soc)
+          rl.draw_rectangle_rounded(rl.Rectangle(body.x + 4, body.y + 4, 42 * soc / 100, 18), 0.24, 6, fill)
+        self._strip_text(value, center + 36, top + 74, width - 96, 46, color, bold=True)
+      else:
+        self._strip_value(value, center, top + 74, width - 30, color)
+
+  def _strip_value(self, text, x, y, width, color):
+    # Smaller units share the number's baseline. Fit the entire pair to the column.
+    number, _, unit = text.rpartition(" ")
+    if unit not in ("mi", "kWh", "kW", "mi/kWh"):
+      self._strip_text(text, x, y, width, 42, color)
+      return
+    font = self._font_medium
+    number_width = measure_text_cached(font, number, 44).x
+    unit_width = measure_text_cached(font, unit, 31).x
+    scale = min(1.0, width / (number_width + 9 + unit_width))
+    left = x - (number_width + 9 + unit_width) * scale / 2
+    self._strip_text(number, left + number_width * scale / 2, y, number_width * scale, int(44 * scale), color)
+    self._strip_text(unit, left + (number_width + 9 + unit_width / 2) * scale, y + 5 * scale,
+                     unit_width * scale, int(31 * scale), color)
+
+  def _strip_text(self, text, x, y, width, pixels, color, bold=False):
+    font = self._font_bold if bold else self._font_medium
+    size = measure_text_cached(font, text, pixels)
+    if size.x > width:
+      pixels = max(1, int(pixels * width / size.x))
+      size = measure_text_cached(font, text, pixels)
+    rl.draw_text_ex(font, text, rl.Vector2(x - size.x / 2, y - size.y / 2), pixels, 0, color)
 
   def get_bounding_rect(self, rect: rl.Rectangle, left_offset: int = 0,
                        x_offset: float = 0.0, y_offset: float = 0.0):

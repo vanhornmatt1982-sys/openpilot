@@ -93,6 +93,7 @@ class BluePilotLayout(Widget):
       ("FordPrefSteerAngleCurvature", self._steer_angle_curvature),
       ("BPDisableLaneLineStatusColor", self._disable_lane_line_status_color),
       ("BPHideCameraView", self._hide_camera_view),
+      ("BPLightningCleanOverlay", self._clean_overlay),
       ("BPRainbowLines", self._rainbow_lane_lines),
       ("ShowBlindspotOverlay", self._show_blindspot),
       ("ShowBrakeStatus", self._show_brake_status),
@@ -165,6 +166,15 @@ class BluePilotLayout(Widget):
       initial_state=self._safe_get_bool(self._params, "BPHideCameraView"),
       callback=lambda state: self._toggle_callback(state, "BPHideCameraView"),
       icon="chffr_wheel.png"
+    )
+
+    self._clean_overlay = toggle_item(
+      lambda: tr("Clean Camera Overlay"),
+      lambda: tr("Lightning on comma 3X. Keep the live road view with a compact speed display and blue path. "
+                 "Turn off Minimal Driving View and themes. For the slim energy strip, enable battery status and leave Power Flow off."),
+      initial_state=self._safe_get_bool(self._params, "BPLightningCleanOverlay"),
+      callback=lambda state: self._toggle_callback(state, "BPLightningCleanOverlay"),
+      enabled=ui_state.is_offroad, icon="chffr_wheel.png",
     )
 
     # Rainbow lane lines toggle
@@ -878,6 +888,7 @@ class BluePilotLayout(Widget):
         self._hide_onroad_border,
         self._disable_lane_line_status_color,
         self._hide_camera_view,
+        self._clean_overlay,
         self._theme_pack_btn,
         self._theme_auto_seasonal,
         self._model_path_color,
@@ -1069,9 +1080,11 @@ class BluePilotLayout(Widget):
     except (TypeError, ValueError):
       overlay_idx = 1
     self._radar_overlay_size_btn.action_item.set_selected_button(overlay_idx)
-    # Hybrid gauge size and style: enable only when power flow gauge is enabled (NOT battery status)
+    # The clean strip also uses the size selector. Only paired gauges use the style selector.
+    clean_strip = (is_lightning and fresh.get("BPLightningCleanOverlay", self._safe_get_bool(ui_state.params, "BPLightningCleanOverlay"))
+                   and fresh.get("FordPrefHybridBatteryStatus", self._safe_get_bool(ui_state.params, "FordPrefHybridBatteryStatus")))
     self._hybrid_gauge_size_btn.action_item.set_enabled(
-      lambda: self._safe_get_bool(ui_state.params, "FordPrefHybridPowerFlow")
+      lambda: self._safe_get_bool(ui_state.params, "FordPrefHybridPowerFlow") or (clean_strip and ui_state.is_offroad())
     )
     self._hybrid_gauge_style_btn.action_item.set_enabled(
       lambda: self._safe_get_bool(ui_state.params, "FordPrefHybridPowerFlow")
@@ -1399,7 +1412,7 @@ class BluePilotLayout(Widget):
     self._range_distance.action_item.set_selected_button(lightning_range.CHOICES.index(lightning_range.preference(self._params)))
 
   def _set_hybrid_gauge_size(self, button_index: int):
-    """Handle hybrid gauge size button selection. Buttons are 0/1/2, param stores 1/2/3."""
+    """Small and Large use parameter values 1 and 2."""
     self._params.put("FordPrefHybridDriveGaugeSize", button_index + 1)
 
   def _set_hybrid_gauge_style(self, button_index: int):

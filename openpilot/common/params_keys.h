@@ -355,6 +355,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // BluePilot: preferred Lightning efficiency distance in miles, 0 = Auto.
     {"BPLightningRangeMiles", {PERSISTENT | BACKUP, INT, "0"}},
     {"BPLightningDetails", {PERSISTENT | BACKUP, INT, "1"}},
+    {"BPLightningCleanOverlay", {PERSISTENT | BACKUP, BOOL, "0"}},
     {"BPLightningDisplayHistory", {PERSISTENT | DONT_LOG, JSON}},
     {"BPLightningReplay", {PERSISTENT | DONT_LOG, BOOL, "0"}},
     // End BluePilot

@@ -43,6 +43,12 @@ ROAD_EDGE_WIDTH = 0.05
 MINIMAL_VIEW_ROAD_EDGE_WIDTH = 0.075
 MINIMAL_VIEW_NEUTRAL_LANE_COLOR = rl.Color(185, 205, 225, 255)
 
+CLEAN_PATH = Gradient(
+  start=(0.0, 1.0), end=(0.0, 0.0),
+  colors=[rl.Color(23, 109, 248, 170), rl.Color(41, 145, 255, 122), rl.Color(115, 201, 255, 22)],
+  stops=[0.0, 0.5, 1.0],
+)
+
 # BluePilot: Rad Racer 8-bit theme road styling
 # BluePilot: Rad Racer road constants + drawing methods moved to rad_racer_road.py so the
 # comma four (MICI) renderer can share them; values unchanged.
@@ -58,6 +64,7 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
     super().__init__()
     self._bp_params = Params()
     self._rainbow_v = 1.0
+    self.clean_overlay = False
 
     # BluePilot: Replace SP chevron metrics with BP version (horizontal boxed layout)
     self.chevron_metrics = ChevronMetricsBP()
@@ -399,7 +406,8 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
         color = rl.Color(base_color.r, base_color.g, base_color.b, scaled_alpha)
         draw_polygon(self._rect, lane_line.projected_points, color)
 
-    self._draw_lane_glow_effects()
+    if not self.clean_overlay:
+      self._draw_lane_glow_effects()
 
     for i, road_edge in enumerate(self._road_edges):
       if road_edge.projected_points.size == 0:
@@ -540,6 +548,9 @@ class ModelRendererBP(RadRacerRoadMixin, ModelRenderer):
       draw_polygon(self._rect, self._path.projected_points, gradient=themed_gradient)
     elif self._custom_path_gradient is not None:
       draw_polygon(self._rect, self._path.projected_points, gradient=self._custom_path_gradient)
+    elif self.clean_overlay and ui_state.status == UIStatus.ENGAGED and not self._longitudinal_control and self._path.projected_points.size:
+      # Only recolor the static fill. Preserve acceleration colors and the original path edges.
+      draw_polygon(self._rect, self._path.projected_points, gradient=CLEAN_PATH)
     else:
       super()._draw_path()
 

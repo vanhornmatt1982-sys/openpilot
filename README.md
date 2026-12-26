@@ -8,6 +8,14 @@ Independent experimental dashboard for the F-150 Lightning based on [BluePilot 7
 
 Turn on **Settings → BluePilot → Visuals → Show Hybrid/EV Battery Status** in the normal driving theme. The additional options appear for a recognized Lightning in **Settings → BluePilot → Vehicle**. Configure and review them offroad.
 
+### Clean Camera Overlay
+
+While parked with the ignition off, enable **Settings → BluePilot → Visuals → Clean Camera Overlay** on a recognized Lightning. The switch defaults to off. Turn it off to restore the existing design. The new view keeps the live road camera, adds a charcoal fade behind the speed and trims the glow around lane markings. It uses a blue fill on the engaged static path. Acceleration colors, custom paths, the rainbow setting, status edges and warning layers keep their existing behavior.
+
+For this layout, leave **Minimal Driving View** and **Auto Seasonal Theme** off and set **Theme** to **Off**. A replacement or seasonal theme takes priority. For the energy strip, enable **Show Hybrid/EV Battery Status** and leave **Show Hybrid/EV Power Flow** off. You can still see pack power in Auto and Pack modes. Paired gauges and narrow views without enough room use the original gauge layout. Choose **Large** under Hybrid/EV Gauge Size for the widest strip.
+
+### Lightning display modes
+
 | Display | Information |
 | --- | --- |
 | Basic | Truck-reported charge and kWh plus estimated miles. Preserves the selected gauge style. |
@@ -15,13 +23,13 @@ Turn on **Settings → BluePilot → Visuals → Show Hybrid/EV Battery Status**
 | Pack | Keeps net power, module temperatures in °F and recent mi/kWh visible. |
 | Trip | Emphasizes distance remaining and predicted arrival energy and percentage. A negative energy balance appears as a shortfall. |
 
-Expanded modes use the flat gauge to keep the extra column clear of the existing arc. A replacement driving theme can hide the panel. **Draw** means energy leaving the pack. **Regen** indicates net incoming power while moving in a drive gear. This is an inference from pack power. **In** means other incoming power. The temperatures are reported module extremes, separate from outdoor and coolant temperatures.
+Outside the clean strip, expanded modes use the flat gauge to keep the extra column clear of the existing arc. A replacement driving theme can hide the panel. **Draw** means energy leaving the pack. **Regen** indicates net incoming power while moving in a drive gear. This is an inference from pack power. **In** means other incoming power. The temperatures are reported module extremes, separate from outdoor and coolant temperatures.
 
 **Lightning range** selects 5, 15 or 30 miles of net energy use. Auto uses the longest valid window. The kWh display can work immediately after vehicle identification, while range needs at least five miles of uninterrupted history. An unavailable value appears as dashes. The parked comparison stays in memory until the next session or a UI restart.
 
 Arrival uses the existing comma navigation route and a recent GPS fix. A phone-only or Ford-only route is insufficient. The forecast subtracts route miles divided by recent mi/kWh from the truck's remaining kWh. It scales the reported charge percentage by the fraction of energy left. This approximation assumes a linear relationship, which can drift with temperature, load, elevation, speed and the vehicle's battery reserve. No extra arrival reserve is deducted.
 
-**Display backups** automatically retains up to ten local versions of ten gauge and appearance settings when the vehicle goes offroad and when the settings panel opens or closes offroad. Choose a version and confirm to restore. The current settings are saved for undo. A reset that clears local data also clears these backups. Credentials, driver monitoring, vehicle controls and the replay switch are excluded.
+**Display backups** keeps up to ten local versions of eleven gauge and appearance settings when the vehicle goes offroad and when the settings panel opens or closes offroad. Older snapshots restore with Clean Camera Overlay off. Choose a version and confirm to restore. The current settings are saved for undo. A reset that clears local data also clears these backups. Credentials, driver monitoring, vehicle controls and the replay switch are excluded.
 
 **Last minute of driving screen** is off by default. It keeps a low-resolution sample of the full-screen road view in GPU memory up to twice per second, plus a separate clip around the most recent detected attention alert. Review under **Driving screen replay** after stopping and turning the ignition off. The sidebar, other screens, unsupported graphics modes and brief alerts between samples can result in gaps or a missing clip. One offscreen Mesa configuration produced blank frames in testing. Physical 3X playback is unverified. Road scenes and route details may be visible. This feature reads no cabin feed or audio, and saves no files. Erase in the viewer, disable replay or restart the UI to clear it.
 
@@ -417,9 +425,10 @@ Many settings can only be changed while the vehicle is off (or in `Always Offroa
 | DM Icon Style | selector: Comma 4 / Comma 3x | Driver monitoring icon style. |
 | Show Radar Lead Overlay (Ford ACC) (C3X) | toggle | Chevron with lead distance/speed/follow time when using stock Ford ACC. |
 | Radar Overlay Size (C3X) | selector: Small / Medium / Large | Size of the radar overlay chevron and info boxes (with the overlay enabled). |
-| Show Hybrid/EV Battery Status (C3X) | toggle | Hybrid battery gauge with state of charge, voltage, and amps (CAN-FD hybrids/EVs). |
+| Clean Camera Overlay (C3X) | toggle | Optional Lightning road-camera layout with a compact speed display and an energy strip when battery status is on and Power Flow is off. |
+| Show Hybrid/EV Battery Status (C3X) | toggle | The Lightning displays charge, remaining kWh and projected miles. Other supported vehicles show charge, voltage and current. |
 | Show Hybrid/EV Power Flow | toggle | Power-flow gauge showing throttle demand and regenerative braking, plus EV/Hybrid/ICE mode. (C4 label: "Show Hybrid Power Flow") |
-| Hybrid/EV Gauge Size (C3X) | selector: Small / Large | Size of the battery and power-flow gauges (with Power Flow enabled). |
+| Hybrid/EV Gauge Size (C3X) | selector: Small / Large | Width of the clean energy strip or size of paired gauges with Power Flow enabled. |
 | Hybrid Gauge Style (C3X) | selector: Flat / Arched | Flat: horizontal bar. Arched: arch above the torque bar (with Power Flow enabled). |
 | Hybrid/EV Power Flow Style (C4) | selector: Flat / Round | Gauge style on the comma 4. |
 | Lower Right Display (C4) | selector: Off / Lead Car Speed / Speed / Lead Car Distance / Time to Lead Car | What is shown in the lower-right corner of the driving view. |

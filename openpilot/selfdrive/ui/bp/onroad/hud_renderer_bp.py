@@ -35,6 +35,7 @@ class HudRendererBP(HudRendererSP):
     self._bp_params = Params()
     self._brakes_on = False
     self.speed_right = 0
+    self.clean_overlay = False
     self._gradient_rect = None  # BluePilot: Full-width rect for header gradient
 
     # BluePilot: Cache params to avoid per-frame disk I/O (refresh every ~60 frames)
@@ -84,14 +85,21 @@ class HudRendererBP(HudRendererSP):
 
     bp_ui_log.state("HudRendererBP", "brakes_on", self._brakes_on)
 
+  @staticmethod
+  def draw_camera_shade(rect: rl.Rectangle) -> None:
+    """Only tint the header of the camera image, below model and blind spot layers."""
+    rl.draw_rectangle_gradient_v(int(rect.x), int(rect.y), int(rect.width), UI_CONFIG.header_height,
+                                 rl.Color(11, 19, 30, 198), rl.Color(11, 19, 30, 0))
+
   def _render(self, rect: rl.Rectangle) -> None:
     # BluePilot: Draw header gradient at full content width (not offset by confidence ball)
     gradient_rect = self._gradient_rect if self._gradient_rect else rect
-    rl.draw_rectangle_gradient_v(
-      int(gradient_rect.x), int(gradient_rect.y), int(gradient_rect.width),
-      UI_CONFIG.header_height,
-      COLORS.HEADER_GRADIENT_START, COLORS.HEADER_GRADIENT_END,
-    )
+    if not self.clean_overlay:
+      rl.draw_rectangle_gradient_v(
+        int(gradient_rect.x), int(gradient_rect.y), int(gradient_rect.width),
+        UI_CONFIG.header_height,
+        COLORS.HEADER_GRADIENT_START, COLORS.HEADER_GRADIENT_END,
+      )
 
     # HUD elements use the (possibly offset) rect for positioning
     if self.is_cruise_available:
@@ -145,22 +153,33 @@ class HudRendererBP(HudRendererSP):
       return
     # BluePilot: sunnypilot's speed value, which follows TrueVEgoUI (the stock self.speed is always the cluster speed)
     speed_text = str(round(self.speed_renderer.speed))
-    speed_text_size = measure_text_cached(self._font_bold, speed_text, FONT_SIZES.current_speed)
+    font = self._font_semi_bold if self.clean_overlay else self._font_bold
+    pixels = 156 if self.clean_overlay else FONT_SIZES.current_speed
+    center = rect.y + 102 if self.clean_overlay else SPEED_CENTER_Y
+    speed_text_size = measure_text_cached(font, speed_text, pixels)
     speed_pos = rl.Vector2(
       rect.x + rect.width / 2 - speed_text_size.x / 2,
-      SPEED_CENTER_Y - speed_text_size.y / 2
+      center - speed_text_size.y / 2
     )
     self.speed_right = speed_pos.x + speed_text_size.x
 
     # BluePilot: Show red when braking if brake status is enabled
     speed_color = rl.Color(255, 60, 60, 255) if self._brakes_on else COLORS.WHITE
-    rl.draw_text_ex(self._font_bold, speed_text, speed_pos, FONT_SIZES.current_speed, 0, speed_color)
+    if self.clean_overlay:
+      shadow = rl.Vector2(speed_pos.x + 2, speed_pos.y + 3)
+      rl.draw_text_ex(font, speed_text, shadow, pixels, 0, rl.Color(0, 0, 0, 105))
+    rl.draw_text_ex(font, speed_text, speed_pos, pixels, 0, speed_color)
 
     unit_text = "km/h" if ui_state.is_metric else "mph"
-    unit_text_size = measure_text_cached(self._font_medium, unit_text, FONT_SIZES.speed_unit)
-    unit_pos = rl.Vector2(rect.x + rect.width / 2 - unit_text_size.x / 2, SPEED_UNIT_CENTER_Y - unit_text_size.y / 2)
+    if self.clean_overlay and not ui_state.is_metric:
+      unit_text = "MPH"
+    unit_pixels = 41 if self.clean_overlay else FONT_SIZES.speed_unit
+    unit_center = rect.y + 202 if self.clean_overlay else SPEED_UNIT_CENTER_Y
+    unit_text_size = measure_text_cached(self._font_medium, unit_text, unit_pixels)
+    unit_pos = rl.Vector2(rect.x + rect.width / 2 - unit_text_size.x / 2, unit_center - unit_text_size.y / 2)
     # Draw drop shadow for readability over camera feed
     shadow_offset = 2
     shadow_pos = rl.Vector2(unit_pos.x + shadow_offset, unit_pos.y + shadow_offset)
-    rl.draw_text_ex(self._font_medium, unit_text, shadow_pos, FONT_SIZES.speed_unit, 0, rl.Color(0, 0, 0, 150))
-    rl.draw_text_ex(self._font_medium, unit_text, unit_pos, FONT_SIZES.speed_unit, 0, COLORS.WHITE_TRANSLUCENT)
+    rl.draw_text_ex(self._font_medium, unit_text, shadow_pos, unit_pixels, 0, rl.Color(0, 0, 0, 150))
+    unit_color = COLORS.WHITE if self.clean_overlay else COLORS.WHITE_TRANSLUCENT
+    rl.draw_text_ex(self._font_medium, unit_text, unit_pos, unit_pixels, 0, unit_color)
